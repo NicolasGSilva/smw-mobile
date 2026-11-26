@@ -1,0 +1,19 @@
+{
+  "name": "Super Mario World — Native Mobile Port",
+  "short_name": "SMW Native",
+  "description": "Port nativo de Super Mario World em C/WebAssembly (snesrev/smw) com controles multi-toque para celular, sem emulador.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d111a",
+  "theme_color": "#d92525",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

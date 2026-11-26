@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#d92525" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SMW Native" />
+  <meta name="description" content="Port nativo de Super Mario World (C/WebAssembly via snesrev/smw) com controles multi-toque para celular." />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <title>Super Mario World — Native Mobile Port</title>
+  <style>
+    :root {
+      --bg: #0d111a;
+      --panel: #161d2e;
+      --border: #2a3550;
+      --text: #f2f5fc;
+      --muted: #9aa7c2;
+      --snes-red: #d92525;
+      --snes-yellow: #eab308;
+      --snes-green: #22a34a;
+      --snes-blue: #2563eb;
+      --pad: #242e45;
+      --pad-hi: #39486b;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100dvh;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+
+    /* Onboarding / ROM Picker Overlay */
+    .setup-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: radial-gradient(circle at top, #1b243b 0%, #0d111a 72%);
+      overflow-y: auto;
+    }
+
+    .setup-overlay.hidden { display: none; }
+
+    .setup-card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .setup-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .setup-header img {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+    }
+
+    .setup-header h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+
+    .setup-header p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .setup-desc {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: #d6dff0;
+    }
+
+    .drop-zone {
+      border: 2px dashed #3d4d73;
+      border-radius: 14px;
+      padding: 22px 16px;
+      text-align: center;
+      background: rgba(13, 17, 26, 0.55);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .drop-zone:hover, .drop-zone.dragover {
+      border-color: var(--snes-yellow);
+      background: rgba(234, 179, 8, 0.08);
+    }
+
+    .drop-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .drop-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .primary-btn {
+      width: 100%;
+      appearance: none;
+      border: none;
+      border-radius: 12px;
+      padding: 14px 16px;
+      background: var(--snes-red);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 0 #8f1414;
+      transition: transform 0.08s, filter 0.12s;
+    }
+
+    .primary-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #8f1414; }
+    .primary-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .status-box {
+      display: none;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(37, 99, 235, 0.14);
+      border: 1px solid rgba(37, 99, 235, 0.35);
+      font-size: 13px;
+      line-height: 1.45;
+      color: #dbeafe;
+    }
+
+    .status-box.visible { display: block; }
+    .status-box.error {
+      background: rgba(217, 37, 37, 0.16);
+      border-color: rgba(217, 37, 37, 0.45);
+      color: #fecaca;
+    }
+
+    .setup-footer {
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.45;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    /* Main Console Layout */
+    .console {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+      max-width: 920px;
+      height: 100%;
+      max-height: 820px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 10px 12px 12px;
+      gap: 10px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .title-chip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+    }
+
+    .badge-native {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(34, 163, 74, 0.2);
+      color: #86efac;
+      border: 1px solid rgba(34, 163, 74, 0.4);
+    }
+
+    .tool-btns {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .tbtn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--pad);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 6px 9px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    .tbtn:active { transform: translateY(1px); background: var(--pad-hi); }
+    .tbtn.active { background: var(--snes-red); border-color: #9b1616; }
+
+    .screen-stage {
+      position: relative;
+      width: 100%;
+      flex: 1;
+      min-height: 0;
+      background: #000;
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: inset 0 0 0 2px #090c14;
+    }
+
+    canvas#canvas {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: 100%;
+      aspect-ratio: 256 / 224;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      display: block;
+      background: #000;
+    }
+
+    /* Multi-touch SNES Mobile Controller */
+    .controller {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      touch-action: none;
+    }
+
+    .controller.hidden-desktop { display: none; }
+
+    .shoulders {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 4px;
+    }
+
+    .shoulder-btn {
+      width: 88px;
+      height: 30px;
+      border-radius: 10px;
+      border: 1px solid #415075;
+      background: linear-gradient(180deg, #2d3954 0%, #1d263b 100%);
+      color: #dbeafe;
+      font-size: 12px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 3px 0 #101522;
+      touch-action: none;
+    }
+
+    .shoulder-btn.pressed { transform: translateY(2px); background: #41547d; box-shadow: 0 1px 0 #101522; }
+
+    .mid-pills {
+      display: flex;
+      gap: 10px;
+    }
+
+    .pill {
+      border: 1px solid #3c4a6b;
+      background: #232d45;
+      color: #cbd5e1;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      padding: 6px 12px;
+      border-radius: 999px;
+      touch-action: none;
+    }
+
+    .pill.pressed { background: #41547d; color: #fff; }
+
+    .pad-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 4px;
+      touch-action: none;
+    }
+
+    /* 8-Way D-Pad */
+    .dpad {
+      position: relative;
+      width: 138px;
+      height: 138px;
+      border-radius: 50%;
+      background: rgba(13, 17, 26, 0.55);
+      border: 1px solid #2b3754;
+      touch-action: none;
+    }
+
+    .dpad-arm {
+      position: absolute;
+      background: #26314a;
+      border: 1px solid #3f4f75;
+      border-radius: 8px;
+      pointer-events: none;
+    }
+
+    .dpad-arm.v { left: 47px; top: 10px; width: 44px; height: 118px; }
+    .dpad-arm.h { left: 10px; top: 47px; width: 118px; height: 44px; }
+
+    .dpad-ind {
+      position: absolute;
+      width: 34px;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      color: #94a3b8;
+      pointer-events: none;
+      border-radius: 6px;
+    }
+
+    .dpad-ind.active { color: #fff; background: rgba(59, 130, 246, 0.45); }
+    .dpad-ind.up { left: 52px; top: 12px; }
+    .dpad-ind.down { left: 52px; bottom: 12px; }
+    .dpad-ind.left { left: 12px; top: 52px; }
+    .dpad-ind.right { right: 12px; top: 52px; }
+
+    /* SNES 4-Button Diamond (X, Y, A, B) */
+    .abxy {
+      position: relative;
+      width: 148px;
+      height: 142px;
+      touch-action: none;
+    }
+
+    .snes-btn {
+      position: absolute;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.22);
+      color: #fff;
+      font-size: 16px;
+      font-weight: 900;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      touch-action: none;
+    }
+
+    .snes-btn small { font-size: 8px; font-weight: 700; opacity: 0.9; margin-top: 2px; }
+    .snes-btn.pressed { transform: translateY(2px) scale(0.96); filter: brightness(1.18); }
+
+    .btn-x { left: 48px; top: 0; background: var(--snes-blue); box-shadow: 0 4px 0 #163b8c; }
+    .btn-y { left: 0; top: 45px; background: var(--snes-green); box-shadow: 0 4px 0 #14632c; }
+    .btn-a { right: 0; top: 45px; background: var(--snes-red); box-shadow: 0 4px 0 #8a1414; }
+    .btn-b { left: 48px; bottom: 0; background: var(--snes-yellow); color: #1c1304; box-shadow: 0 4px 0 #946d04; }
+
+    .kb-bar {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+      line-height: 1.5;
+    }
+
+    .kb-bar kbd {
+      background: #232d45;
+      border: 1px solid #39486b;
+      border-radius: 4px;
+      padding: 1px 5px;
+      color: var(--text);
+      font-family: ui-monospace, monospace;
+      font-size: 10px;
+    }
+
+    /* Mobile Portrait */
+    @media (max-width: 760px) and (orientation: portrait) {
+      .console {
+        max-height: none;
+        border: none;
+        border-radius: 0;
+        padding: 8px 8px 10px;
+        justify-content: space-between;
+      }
+      .screen-stage {
+        flex: 0 0 auto;
+        width: 100%;
+        aspect-ratio: 256 / 224;
+      }
+      canvas#canvas { width: 100%; height: 100%; }
+      .controller.hidden-desktop { display: flex; }
+      .kb-bar { display: none; }
+    }
+
+    /* Mobile Landscape: Fullscreen edge-to-edge */
+    @media (max-height: 520px) and (orientation: landscape) {
+      .console {
+        max-width: 100%;
+        max-height: 100dvh;
+        border: none;
+        border-radius: 0;
+        padding: 0;
+        background: #000;
+        position: relative;
+        gap: 0;
+      }
+      .toolbar {
+        position: absolute;
+        top: 6px;
+        left: 8px;
+        right: 8px;
+        z-index: 25;
+        width: auto;
+        pointer-events: none;
+      }
+      .title-chip { display: none; }
+      .tool-btns { margin-left: auto; pointer-events: auto; opacity: 0.72; }
+      .screen-stage { width: 100%; height: 100dvh; border-radius: 0; }
+      .controller, .controller.hidden-desktop {
+        display: flex;
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+        pointer-events: none;
+        justify-content: space-between;
+        padding: 42px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      }
+      .shoulders, .pad-row { pointer-events: none; }
+      .shoulder-btn, .pill, .dpad, .abxy { pointer-events: auto; opacity: 0.72; }
+      .kb-bar { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- ROM / Assets Setup Screen -->
+    <div id="setupOverlay" class="setup-overlay">
+      <div class="setup-card">
+        <div class="setup-header">
+          <img src="./icon.svg" alt="SMW" />
+          <div>
+            <h1>Super Mario World</h1>
+            <p>Port Nativo em C / WebAssembly (snesrev/smw) — Sem Emulador</p>
+          </div>
+        </div>
+
+        <p class="setup-desc">
+          Este app executa o código nativo de <strong>Super Mario World</strong> compilado para WebAssembly a 60 FPS no seu celular. Por direitos autorais, você precisa selecionar a sua própria cópia do jogo uma única vez:
+        </p>
+
+        <div id="dropZone" class="drop-zone">
+          <div class="drop-title">Toque ou arraste seu arquivo aqui</div>
+          <div class="drop-sub">Aceita <strong>smw.sfc</strong> / <strong>smw.smc</strong> (USA) ou <strong>smw_assets.dat</strong></div>
+          <input id="fileInput" type="file" accept=".sfc,.smc,.dat,application/octet-stream" hidden />
+        </div>
+
+        <button id="btnPickFile" class="primary-btn" type="button">Selecionar ROM (.sfc / .dat)</button>
+
+        <div id="statusBox" class="status-box"></div>
+
+        <div class="setup-footer">
+          <strong>100% local e privado:</strong> seu arquivo nunca é enviado para nenhum servidor. Os recursos são extraídos no próprio aparelho e salvos no IndexedDB para abrir instantaneamente e <strong>offline</strong> nas próximas vezes.
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Console Shell -->
+    <div class="console">
+      <div class="toolbar">
+        <div class="title-chip">
+          <span>Super Mario World</span>
+          <span class="badge-native">WASM NATIVO</span>
+        </div>
+        <div class="tool-btns">
+          <button id="btnSave" class="tbtn" type="button">Salvar</button>
+          <button id="btnLoad" class="tbtn" type="button">Carregar</button>
+          <button id="btnMute" class="tbtn" type="button">Som: ON</button>
+          <button id="btnTouch" class="tbtn" type="button">Touch</button>
+          <button id="btnReset" class="tbtn" type="button">Reset</button>
+          <button id="btnSwapRom" class="tbtn" type="button">Trocar ROM</button>
+        </div>
+      </div>
+
+      <div class="screen-stage">
+        <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+      </div>
+
+      <div id="controller" class="controller hidden-desktop">
+        <div class="shoulders">
+          <div class="shoulder-btn" data-bit="10">L</div>
+          <div class="mid-pills">
+            <div class="pill" data-bit="2">SELECT</div>
+            <div class="pill" data-bit="3">START</div>
+          </div>
+          <div class="shoulder-btn" data-bit="11">R</div>
+        </div>
+
+        <div class="pad-row">
+          <div id="dpad" class="dpad" aria-label="Direcional 8 direções">
+            <div class="dpad-arm v"></div>
+            <div class="dpad-arm h"></div>
+            <div id="indUp" class="dpad-ind up">&#9650;</div>
+            <div id="indDown" class="dpad-ind down">&#9660;</div>
+            <div id="indLeft" class="dpad-ind left">&#9664;</div>
+            <div id="indRight" class="dpad-ind right">&#9654;</div>
+          </div>
+
+          <div class="abxy" aria-label="Botões SNES">
+            <div class="snes-btn btn-x" data-bit="9">X<small>CORRER</small></div>
+            <div class="snes-btn btn-y" data-bit="1">Y<small>CORRER</small></div>
+            <div class="snes-btn btn-a" data-bit="8">A<small>GIRO</small></div>
+            <div class="snes-btn btn-b" data-bit="0">B<small>PULO</small></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="kb-bar">
+        Teclado: <kbd>&uarr;&darr;&larr;&rarr;</kbd> Mover &nbsp;
+        <kbd>Z</kbd> Pular (B) &nbsp;
+        <kbd>X</kbd> Pulo Giratório (A) &nbsp;
+        <kbd>A</kbd>/<kbd>S</kbd> Correr/Pegar (Y/X) &nbsp;
+        <kbd>C</kbd>/<kbd>V</kbd> L/R &nbsp;
+        <kbd>Enter</kbd> Start &nbsp;
+        <kbd>Shift Dir.</kbd> Select
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  // =========================================================================
+  // INDEXEDDB CACHE FOR smw_assets.dat
+  // =========================================================================
+  const DB_NAME = 'smw_native_mobile_db';
+  const STORE = 'files';
+
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function dbGet(key) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readonly');
+      const req = tx.objectStore(STORE).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function dbSet(key, val) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(val, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function dbDelete(key) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  // =========================================================================
+  // UI HELPERS
+  // =========================================================================
+  const setupOverlay = document.getElementById('setupOverlay');
+  const statusBox = document.getElementById('statusBox');
+  const fileInput = document.getElementById('fileInput');
+  const dropZone = document.getElementById('dropZone');
+  const btnPickFile = document.getElementById('btnPickFile');
+
+  function setStatus(msg, isError = false) {
+    statusBox.textContent = msg;
+    statusBox.className = 'status-box visible' + (isError ? ' error' : '');
+  }
+
+  window.smwOnError = (msg) => {
+    setupOverlay.classList.remove('hidden');
+    setStatus('Erro na engine nativa: ' + msg, true);
+  };
+
+  // =========================================================================
+  // IN-BROWSER ROM -> smw_assets.dat EXTRACTOR (EXACT snesrev/smw SCRIPT)
+  // =========================================================================
+  let pyodidePromise = null;
+  function loadPyodideScript() {
+    if (pyodidePromise) return pyodidePromise;
+    pyodidePromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js';
+      s.onload = async () => {
+        try {
+          const py = await window.loadPyodide();
+          resolve(py);
+        } catch (err) { reject(err); }
+      };
+      s.onerror = () => reject(new Error('Não foi possível carregar o extrator Python (Pyodide). Verifique sua conexão ou forneça smw_assets.dat diretamente.'));
+      document.head.appendChild(s);
+    });
+    return pyodidePromise;
+  }
+
+  async function extractAssetsFromRom(romBytes) {
+    setStatus('Carregando extrator oficial do snesrev/smw no navegador (só acontece na 1ª vez)...');
+    const py = await loadPyodideScript();
+
+    setStatus('Baixando scripts de extração locais...');
+    const [utilCode, compCode] = await Promise.all([
+      fetch('./assets/util.py').then(r => { if (!r.ok) throw new Error('Falha ao ler assets/util.py'); return r.text(); }),
+      fetch('./assets/compile_resources.py').then(r => { if (!r.ok) throw new Error('Falha ao ler assets/compile_resources.py'); return r.text(); })
+    ]);
+
+    setStatus('Extraindo fases, sprites e áudio da sua ROM localmente...');
+    py.FS.writeFile('/util.py', utilCode);
+    py.FS.writeFile('/compile_resources.py', compCode);
+    py.FS.writeFile('/smw.sfc', romBytes);
+
+    await py.runPythonAsync(`
+import sys, os
+os.chdir('/')
+if '/' not in sys.path:
+    sys.path.insert(0, '/')
+import util
+util.load_rom('/smw.sfc', disable_hash_check=False)
+import compile_resources
+compile_resources.ROM = util.ROM
+class _Args:
+    print_assets_header = False
+    include_rom = True
+compile_resources.main(_Args())
+`);
+    return py.FS.readFile('/smw_assets.dat');
+  }
+
+  // =========================================================================
+  // EMSCRIPTEN WASM BOOTSTRAP & IDBFS SAVE SYNC
+  // =========================================================================
+  let wasmReady = false;
+  let gameStarted = false;
+  let pendingAssets = null;
+
+  window.smwSyncSaves = () => {
+    if (!window.Module || !Module.FS) return;
+    Module.FS.syncfs(false, (err) => {
+      if (err) console.warn('IDBFS save sync error:', err);
+    });
+  };
+
+  function bootWithAssets(assetsUint8) {
+    if (!wasmReady) {
+      pendingAssets = assetsUint8;
+      setStatus('Inicializando engine WebAssembly de Super Mario World...');
+      return;
+    }
+    if (gameStarted) return;
+
+    try {
+      Module.FS.writeFile('/smw_assets.dat', assetsUint8);
+      try { Module.FS.mkdir('/saves'); } catch (_) {}
+      try {
+        Module.FS.mount(Module.IDBFS, {}, '/saves');
+      } catch (_) {}
+
+      Module.FS.syncfs(true, (err) => {
+        if (err) console.warn('IDBFS read sync warning:', err);
+        setupOverlay.classList.add('hidden');
+        gameStarted = true;
+        Module._smw_start();
+      });
+    } catch (e) {
+      setStatus('Erro ao iniciar Super Mario World: ' + e.message, true);
+    }
+  }
+
+  async function handleFile(file) {
+    if (!file) return;
+    btnPickFile.disabled = true;
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const name = (file.name || '').toLowerCase();
+      let assetsData;
+
+      // Check Smw_v0 signature directly
+      const isDat = buf.length > 64 &&
+        buf[0] === 0x53 && buf[1] === 0x6d && buf[2] === 0x77 && buf[3] === 0x5f;
+
+      if (isDat || name.endsWith('.dat')) {
+        if (!isDat) throw new Error('Arquivo .dat inválido. Use smw_assets.dat gerado pelo snesrev/smw ou a ROM smw.sfc (USA).');
+        assetsData = buf;
+      } else {
+        assetsData = await extractAssetsFromRom(buf);
+      }
+
+      setStatus('Salvando recursos no armazenamento offline do aparelho...');
+      await dbSet('smw_assets.dat', assetsData);
+      bootWithAssets(assetsData);
+    } catch (err) {
+      setStatus(err.message || String(err), true);
+      btnPickFile.disabled = false;
+    }
+  }
+
+  btnPickFile.addEventListener('click', () => fileInput.click());
+  dropZone.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+  dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    handleFile(e.dataTransfer.files[0]);
+  });
+
+  // Emscripten Module config
+  window.Module = {
+    canvas: document.getElementById('canvas'),
+    print: (t) => console.log('[SMW]', t),
+    printErr: (t) => console.warn('[SMW]', t),
+    onRuntimeInitialized: async () => {
+      wasmReady = true;
+      if (pendingAssets) {
+        const data = pendingAssets;
+        pendingAssets = null;
+        bootWithAssets(data);
+        return;
+      }
+      try {
+        const cached = await dbGet('smw_assets.dat');
+        if (cached && cached.length > 64) {
+          bootWithAssets(cached instanceof Uint8Array ? cached : new Uint8Array(cached));
+        }
+      } catch (_) {}
+    }
+  };
+
+  // =========================================================================
+  // MULTI-TOUCH SNES CONTROLLER (TRUE SIMULTANEOUS Y+B / Y+A + 8-WAY DPAD)
+  // =========================================================================
+  function resumeAudio() {
+    if (window.SDL2 && SDL2.audioContext && SDL2.audioContext.state === 'suspended') {
+      SDL2.audioContext.resume().catch(() => {});
+    }
+  }
+
+  function setBtn(bit, pressed) {
+    resumeAudio();
+    if (gameStarted && window.Module && Module._smw_set_button) {
+      Module._smw_set_button(bit, pressed ? 1 : 0);
+    }
+  }
+
+  function haptic() {
+    if (navigator.vibrate) try { navigator.vibrate(8); } catch (_) {}
+  }
+
+  // Independent multi-touch for every SNES button (Y, B, X, A, L, R, Start, Select)
+  document.querySelectorAll('[data-bit]').forEach((el) => {
+    const bit = parseInt(el.dataset.bit, 10);
+    const activePointers = new Set();
+
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      activePointers.add(e.pointerId);
+      el.classList.add('pressed');
+      setBtn(bit, true);
+      haptic();
+    });
+
+    const release = (e) => {
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) {
+        el.classList.remove('pressed');
+        setBtn(bit, false);
+      }
+    };
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
+  });
+
+  // 8-way sliding D-pad
+  const dpad = document.getElementById('dpad');
+  const indUp = document.getElementById('indUp');
+  const indDown = document.getElementById('indDown');
+  const indLeft = document.getElementById('indLeft');
+  const indRight = document.getElementById('indRight');
+  let dpadPid = null;
+  let dState = { u: false, d: false, l: false, r: false };
+
+  function applyDpad(u, d, l, r) {
+    if (u !== dState.u) { setBtn(4, u); indUp.classList.toggle('active', u); }
+    if (d !== dState.d) { setBtn(5, d); indDown.classList.toggle('active', d); }
+    if (l !== dState.l) { setBtn(6, l); indLeft.classList.toggle('active', l); }
+    if (r !== dState.r) { setBtn(7, r); indRight.classList.toggle('active', r); }
+    dState = { u, d, l, r };
+  }
+
+  function updateDpadFromPoint(x, y) {
+    const rect = dpad.getBoundingClientRect();
+    const dx = x - (rect.left + rect.width / 2);
+    const dy = y - (rect.top + rect.height / 2);
+    const dist = Math.hypot(dx, dy);
+    if (dist < 14) { applyDpad(false, false, false, false); return; }
+    const ang = Math.atan2(dy, dx) * (180 / Math.PI); // -180..180
+    const r = ang > -67.5 && ang < 67.5;
+    const l = ang > 112.5 || ang < -112.5;
+    const d = ang > 22.5 && ang < 157.5;
+    const u = ang < -22.5 && ang > -157.5;
+    applyDpad(u, d, l, r);
+  }
+
+  dpad.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    dpadPid = e.pointerId;
+    dpad.setPointerCapture(e.pointerId);
+    updateDpadFromPoint(e.clientX, e.clientY);
+    haptic();
+  });
+  dpad.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== dpadPid) return;
+    e.preventDefault();
+    updateDpadFromPoint(e.clientX, e.clientY);
+  });
+  const endDpad = (e) => {
+    if (e.pointerId !== dpadPid) return;
+    dpadPid = null;
+    applyDpad(false, false, false, false);
+  };
+  dpad.addEventListener('pointerup', endDpad);
+  dpad.addEventListener('pointercancel', endDpad);
+
+  // Toolbar controls
+  const controller = document.getElementById('controller');
+  const btnTouch = document.getElementById('btnTouch');
+  const btnMute = document.getElementById('btnMute');
+  let muted = false;
+
+  if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+    controller.classList.remove('hidden-desktop');
+    btnTouch.classList.add('active');
+  }
+
+  btnTouch.addEventListener('click', () => {
+    const hidden = controller.classList.toggle('hidden-desktop');
+    btnTouch.classList.toggle('active', !hidden);
+  });
+
+  btnMute.addEventListener('click', () => {
+    resumeAudio();
+    muted = !muted;
+    btnMute.textContent = muted ? 'Som: OFF' : 'Som: ON';
+    if (gameStarted && Module._smw_set_muted) Module._smw_set_muted(muted ? 1 : 0);
+  });
+
+  document.getElementById('btnSave').addEventListener('click', () => {
+    resumeAudio();
+    if (gameStarted && Module._smw_save_state) Module._smw_save_state(0);
+  });
+
+  document.getElementById('btnLoad').addEventListener('click', () => {
+    resumeAudio();
+    if (gameStarted && Module._smw_load_state) Module._smw_load_state(0);
+  });
+
+  document.getElementById('btnReset').addEventListener('click', () => {
+    resumeAudio();
+    if (gameStarted && Module._smw_reset) Module._smw_reset();
+  });
+
+  document.getElementById('btnSwapRom').addEventListener('click', async () => {
+    await dbDelete('smw_assets.dat');
+    location.reload();
+  });
+
+  window.addEventListener('keydown', resumeAudio, { passive: true });
+})();
+</script>
+<script async src="./smw.js"></script>
+</body>
+</html>
