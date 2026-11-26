@@ -704,6 +704,9 @@ import util
 util.load_rom('/smw.sfc', disable_hash_check=False)
 import compile_resources
 compile_resources.ROM = util.ROM
+compile_resources.assets.clear()
+util.get_bytes.cache_clear()
+util.get_words.cache_clear()
 class _Args:
     print_assets_header = False
     include_rom = True
@@ -794,6 +797,7 @@ compile_resources.main(_Args())
   // Emscripten Module config
   window.Module = {
     canvas: document.getElementById('canvas'),
+    locateFile: (path) => './' + path + '?v=3',
     print: (t) => console.log('[SMW]', t),
     printErr: (t) => console.warn('[SMW]', t),
     onRuntimeInitialized: async () => {
@@ -956,6 +960,6 @@ compile_resources.main(_Args())
   window.addEventListener('keydown', resumeAudio, { passive: true });
 })();
 </script>
-<script async src="./smw.js"></script>
+<script async src="./smw.js?v=3"></script>
 </body>
 </html>

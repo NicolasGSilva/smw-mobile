@@ -1,4 +1,4 @@
-const CACHE_NAME = 'smw-native-mobile-v2';
+const CACHE_NAME = 'smw-native-mobile-v3';
 const ASSETS = [
   './',
   './index.html',
